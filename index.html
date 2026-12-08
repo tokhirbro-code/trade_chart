@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Tokhirtrade Live</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #131722; color: #d1d4dc;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+    #toolbar {
+      height: 48px; background: #1e222d;
+      display: flex; align-items: center;
+      padding: 0 8px; gap: 6px;
+      border-bottom: 1px solid #2a2e39;
+    }
+    button {
+      background: #2a2e39; color: #d1d4dc;
+      border: none; padding: 7px 10px;
+      border-radius: 5px; font-size: 13px;
+      cursor: pointer;
+    }
+    button.active { background: #2962ff; color: #fff; font-weight: bold; }
+    #price-box { margin-left: auto; text-align: right; }
+    #live-price { font-size: 14px; font-weight: bold; color: #089981; }
+    #status { font-size: 10px; color: #787b86; }
+    #chart-wrap { position: relative; width: 100%; height: calc(100vh - 48px); }
+    canvas { display: block; width: 100%; height: 100%; }
+    #msg {
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      background: rgba(30, 34, 45, 0.92); border: 1px solid #2a2e39;
+      padding: 10px; border-radius: 6px; font-size: 12px; color: #f0b90b;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="toolbar">
+    <button id="btn-BTC" class="active" onclick="switchSym('BTC')">BTC/USD</button>
+    <button id="btn-XAU" onclick="switchSym('XAU')">XAU/USD</button>
+    <span style="color:#434651">|</span>
+    <button id="tf-1" class="active" onclick="switchTf(1)">1m</button>
+    <button id="tf-5" onclick="switchTf(5)">5m</button>
+    <button id="tf-15" onclick="switchTf(15)">15m</button>
+    <button id="tf-60" onclick="switchTf(60)">1h</button>
+    <div id="price-box">
+      <div id="live-price">---</div>
+      <div id="status">Ulanmoqda...</div>
+    </div>
+  </div>
+
+  <div id="chart-wrap">
+    <div id="msg">Bozor maʼlumotlari yuklanmoqda...</div>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const msgEl = document.getElementById('msg');
+    const priceEl = document.getElementById('live-price');
+    const statusEl = document.getElementById('status');
+
+    let sym = 'BTC';
+    let tf = 1; // minutlarda
+    let candles = [];
+    let loopTimer = null;
+
+    function resize() {
+      const wrap = document.getElementById('chart-wrap');
+      wrap.style.height = (window.innerHeight - 48) + 'px';
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = wrap.clientWidth * dpr;
+      canvas.height = wrap.clientHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function draw() {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.fillStyle = '#131722';
+      ctx.fillRect(0, 0, w, h);
+
+      if (!candles.length) return;
+
+      const visible = candles.slice(-70);
+      const rightMargin = 62;
+      const bottomMargin = 24;
+      const chartW = w - rightMargin;
+      const chartH = h - bottomMargin;
+
+      let min = Infinity, max = -Infinity;
+      visible.forEach(c => {
+        if (c.low < min) min = c.low;
+        if (c.high > max) max = c.high;
+      });
+      const pad = (max - min) * 0.08 || 1;
+      min -= pad; max += pad;
+
+      const yOf = p => chartH - ((p - min) / (max - min)) * chartH;
+
+      // Gorizontal setka va narx shkalasi
+      ctx.strokeStyle = '#1e222d';
+      ctx.fillStyle = '#787b86';
+      ctx.font = '11px sans-serif';
+      for (let i = 0; i <= 5; i++) {
+        const val = min + ((max - min) * i) / 5;
+        const y = yOf(val);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
+        ctx.fillText(val.toFixed(sym === 'BTC' ? 1 : 2), chartW + 5, y + 4);
+      }
+
+      // Shamchalar
+      const step = chartW / visible.length;
+      const bodyW = Math.max(3, step * 0.65);
+
+      visible.forEach((c, i) => {
+        const x = i * step + step / 2;
+        const isUp = c.close >= c.open;
+        const color = isUp ? '#089981' : '#f23645';
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+
+        // Fitil (High-Low)
+        ctx.beginPath();
+        ctx.moveTo(x, yOf(c.high));
+        ctx.lineTo(x, yOf(c.low));
+        ctx.stroke();
+
+        // Tana (Open-Close)
+        const top = yOf(Math.max(c.open, c.close));
+        const bot = yOf(Math.min(c.open, c.close));
+        ctx.fillRect(x - bodyW / 2, top, bodyW, Math.max(1.5, bot - top));
+      });
+
+      // Joriy narx chizig'i
+      const last = visible[visible.length - 1];
+      const ly = yOf(last.close);
+      const lastColor = last.close >= last.open ? '#089981' : '#f23645';
+      ctx.strokeStyle = lastColor;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(chartW, ly); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = lastColor;
+      ctx.fillRect(chartW, ly - 10, rightMargin, 20);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(last.close.toFixed(sym === 'BTC' ? 1 : 2), chartW + 5, ly + 4);
+    }
+
+    async function fetchData() {
+      // Kraken birjasi (O'zbekistonda VPN'siz 100% ochiq)
+      const pair = sym === 'BTC' ? 'XBTUSD' : 'PAXGUSD';
+      try {
+        const res = await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${tf}`);
+        const json = await res.json();
+        if (json.error && json.error.length) throw new Error(json.error[0]);
+
+        const key = Object.keys(json.result).find(k => k !== 'last');
+        const list = json.result[key];
+
+        candles = list.map(d => ({
+          time: d[0],
+          open: parseFloat(d[1]),
+          high: parseFloat(d[2]),
+          low: parseFloat(d[3]),
+          close: parseFloat(d[4])
+        }));
+
+        const last = candles[candles.length - 1];
+        priceEl.textContent = last.close.toFixed(sym === 'BTC' ? 1 : 2);
+        priceEl.style.color = last.close >= last.open ? '#089981' : '#f23645';
+        statusEl.textContent = '● Kraken Jonli';
+        statusEl.style.color = '#089981';
+        msgEl.style.display = 'none';
+        draw();
+      } catch (e) {
+        msgEl.style.display = 'block';
+        msgEl.textContent = 'Xato: ' + e.message + ' | Sahifa manzili: ' + location.href;
+        statusEl.textContent = 'Xato';
+        statusEl.style.color = '#f23645';
+      }
+    }
+
+    function start() {
+      if (loopTimer) clearInterval(loopTimer);
+      msgEl.style.display = 'block';
+      msgEl.textContent = 'Yuklanmoqda...';
+      fetchData();
+      loopTimer = setInterval(fetchData, 3000);
+    }
+
+    function switchSym(s) {
+      sym = s;
+      document.getElementById('btn-BTC').classList.toggle('active', s === 'BTC');
+      document.getElementById('btn-XAU').classList.toggle('active', s === 'XAU');
+      start();
+    }
+
+    function switchTf(t) {
+      tf = t;
+      [1, 5, 15, 60].forEach(x => {
+        document.getElementById('tf-' + x).classList.toggle('active', x === t);
+      });
+      start();
+    }
+
+    start();
+  </script>
+</body>
+</html>
